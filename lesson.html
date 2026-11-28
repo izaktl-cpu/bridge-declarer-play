@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>שיעור</title>
+<link rel="stylesheet" href="style.css">
+<script src="app/theme.js"></script>
+</head>
+<body>
+<div class="headrow">
+<a class="back" href="index.html">&rarr; כל השיעורים</a>
+<h1 id="title"></h1>
+<form id="goPage" class="gopage" dir="rtl"><label for="goNum">עבור לעמוד</label> <input id="goNum" type="number" min="1" inputmode="numeric"> <span>מתוך <bdi id="goMax"></bdi></span> <button type="submit">עבור</button></form>
+</div>
+<div class="navrow">
+<div class="tabs main" id="tabs"></div>
+<div class="tabs sub" id="subtabs"></div>
+</div>
+<h2 id="subtitle"></h2>
+<div id="stage"></div>
+<div id="pageNo" aria-label="מספר עמוד"></div>
+<script>window.setPageNo = function (n) { var e = document.getElementById("pageNo"); e.innerHTML = "עמוד <bdi>" + n + "</bdi>"; };</script>
+<script>var Module = {};</script>
+<script src="engine/dds/libdds.js"></script>
+<script>
+// browser.js צריך את הפותר מוכן: טוענים אותו רק אחרי שהפותר התחיל
+(function () {
+  function load() { var s = document.createElement("script"); s.src = "engine/dds/browser.js"; document.body.appendChild(s); }
+  if (Module.calledRun) load(); else Module.onRuntimeInitialized = load;
+})();
+</script>
+<script src="app/table.js"></script>
+<script src="app/replay.js"></script>
+<script src="app/slides.js"></script>
+<script src="app/develop-texts.js"></script>
+<script src="app/lesson-texts.js"></script>
+<script src="app/practice.js"></script>
+<script>
+(function () {
+  var id = (new URLSearchParams(location.search).get("l") || "").replace(/[^0-9a-z-]/gi, "");
+  var s = document.createElement("script");
+  s.src = "lessons/" + id + "/lesson.js";
+  s.onload = boot;
+  s.onerror = function () { document.getElementById("title").textContent = "השיעור לא נמצא"; };
+  document.body.appendChild(s);
+
+  var current = null;
+  var lastOf = {};   // הלשונית האחרונה שנבחרה בכל קבוצה (הסבר / תרגול)
+  var GROUP_NAME = { explain: "הסבר איך עוקפים", practice: "תרגול עקיפה" };
+  function groupOf(sec) { var L = window.LESSON; return (sec.tabOf != null ? L.sections[sec.tabOf] : sec).group; }
+  function boot() {
+    var L = window.LESSON;
+    document.title = L.title;
+    document.getElementById("title").textContent = "שיעור: " + L.title;
+    if (L.groupNames) for (var gn in L.groupNames) GROUP_NAME[gn] = L.groupNames[gn];
+    computePages();
+    var tabs = document.getElementById("tabs");
+    ["explain", "practice"].forEach(function (g) {
+      if (!L.sections.some(function (s) { return s.group === g; })) return;   // שיעור בלי תרגול: בלי לשונית תרגול
+      var b = document.createElement("button");
+      b.type = "button"; b.textContent = GROUP_NAME[g]; b.setAttribute("data-group", g);
+      b.addEventListener("click", function () {
+        var i = lastOf[g]; if (i == null) { for (var k = 0; k < L.sections.length; k++) if (L.sections[k].group === g) { i = k; break; } }
+        show(i);
+      });
+      tabs.appendChild(b);
+    });
+    wireGo();
+    var want = (new URLSearchParams(location.search).get("s") || ""), wi = 0;   // &s=a3: פותח ישר פרק לפי המזהה שלו (גם פרק מוסתר)
+    for (var si = 0; si < L.sections.length; si++) if (want && L.sections[si].id === want) wi = si;
+    var bd = parseInt(new URLSearchParams(location.search).get("b") || "", 10);   // &b=4: פותח את לוח 4 בתרגול
+    if (bd > 0 && L.sections[wi].kind === "practice") show(wi, false, { board: bd - 1 }); else show(wi);
+  }
+  // שורה שנייה: פרקי ההסבר או סוגי התרגול (לפי הקבוצה הפעילה)
+  function renderSub(g, activeIdx) {
+    var L = window.LESSON, sub = document.getElementById("subtabs");
+    if (sub.getAttribute("data-g") !== g) {
+      sub.innerHTML = ""; sub.setAttribute("data-g", g);
+      L.sections.forEach(function (sec, i) {
+        if (sec.group !== g) return;
+        var b = document.createElement("button");
+        b.type = "button"; b.innerHTML = sec.label; b.setAttribute("data-sec", i);
+        b.addEventListener("click", function () { show(i); });
+        sub.appendChild(b);
+      });
+    }
+    Array.prototype.forEach.call(sub.querySelectorAll("button"), function (b) { b.classList.toggle("on", Number(b.getAttribute("data-sec")) === activeIdx); });
+  }
+  // מספור העמודים נשאר כפי שהיה לפני שינוי סדר הלשוניות: מספר עמוד אינו משתנה, והתוכן שלו אינו משתנה.
+  // legacyBase: העמוד שלפניו מתחיל כל סוג בסדר הישן (L.pageOrder). הפרק של ההסבר ותרגול הסוג חולקים את אותו טווח.
+  function computePages() {
+    var L = window.LESSON, base = {}, n = (L.pageStart || 1) - 1, info = {};
+    L.sections.forEach(function (s) {
+      var o = info[s.legacy] = info[s.legacy] || { sl: 0, deals: 0, frames: 0 };
+      if (s.kind === "slides") o.sl = s.slides.length;
+      if (s.kind === "practice") o.deals = Array.isArray(s.deals) ? s.deals.length : 1;
+      if (s.kind === "replay") o.frames = s.frames.filter(function (f) { return !f.extra; }).length;   // מסגרות extra מקבלות אות ולא משנות מספור
+    });
+    L.pageOrder.forEach(function (id) {
+      var o = info[id]; base[id] = n;
+      n += (id === "x" || o.frames) ? o.sl + 1 + o.frames + 1 + o.deals : o.sl + (o.sl ? 1 : 0) + o.deals;
+    });
+    L.sections.forEach(function (s) {
+      var o = info[s.legacy];
+      if (s.hidden) { s._base = base[s.legacy]; s._pages = 0; return; }
+      if (s.kind === "slides") { s._base = base[s.legacy]; s._pages = (s.legacy === "x" || o.frames) ? o.sl + 1 + o.frames + 1 : o.sl + 1; }
+      else { s._base = base[s.legacy] + (o.sl ? o.sl + 1 : 0) + (o.frames && s.legacy !== "x" ? o.frames + 1 : 0); s._pages = o.deals; }
+    });
+    // "לוח N מתוך 40": מספר הלוח נשאר לפי הסדר הישן
+    var before = 0, total = 0;
+    L.pageOrder.forEach(function (id) { info[id].before = total; total += info[id].deals; });
+    L.sections.forEach(function (s) { if (s.kind === "practice") { s._before = info[s.legacy].before; s._total = total; } });
+  }
+  function pagesOf(sec) { return sec._pages; }
+  function pageBaseOf(i) { return window.LESSON.sections[i]._base; }
+  // עריכת לוח תרגול (כפתור "עריכת הלוח" בכל לוח): מזיזים קלפים בין הידיים, "שחק את הלוח" משחק בדיוק את הידיים שבעריכה, "הורד קובץ" שומר לתיקיית הפרויקט
+  function openBoardEdit(i, sec, deal, idx) {
+    if (current) current.clearTimers();
+    var stage = document.getElementById("stage"); stage.innerHTML = "";
+    if (deal.wrongSide && window.BridgePractice.rules && window.BridgePractice.rules.flipDeal) { var fd = window.BridgePractice.rules.flipDeal(deal); deal = {}; for (var kk in fd) deal[kk] = fd[kk]; deal.wrongSide = false; deal.fixed = true; }
+    var slide = { text: "עריכת לוח <bdi>" + (idx + 1) + "</bdi> בתרגול &quot;" + sec.title.replace(/^[^:]*:\s*/, "") + "&quot;. חוזה <bdi>" + deal.contract + "</bdi>, הובלה <bdi>" + deal.lead.split(":")[1] + "</bdi>. לוחצים על קלף ואז על היד שאליה להעביר אותו.", hands: deal.hands };
+    var ed = new window.BridgeSlides(stage, [slide], id + "/board-" + sec.id + "-" + (idx + 1), null, pageBaseOf(i));
+    ed.exportPrefix = "לוח " + sec.id + "-" + (idx + 1);
+    ed.meta = { section: sec.id, board: idx + 1, contract: deal.contract, lead: deal.lead, finesse: deal.finesse, original: deal.hands };
+    ed.toggleEdit();
+    var ctrl = stage.querySelector(".ctrl");
+    ["back", "next"].forEach(function (a) { ctrl.querySelector('[data-a="' + a + '"]').style.display = "none"; });
+    ctrl.querySelector('[data-a="edit"]').style.display = "none";
+    var mk = function (txt, cls, fn) { var b = document.createElement("button"); b.type = "button"; b.textContent = txt; if (cls) b.className = cls; b.addEventListener("click", fn); ctrl.insertBefore(b, ctrl.firstChild); return b; };
+    mk("חזרה ללוח", "", function () { show(i, false, { board: idx }); });
+    mk("שחק את הלוח", "primary", function () {
+      var hs = ed.slides[0].hands, full = {}, bad = "";
+      ["N", "E", "S", "W"].forEach(function (k) {
+        full[k] = hs[k];
+        var n = hs[k].replace(/\./g, "").length; if (n !== 13) bad += " " + { N: "צפון", E: "מזרח", S: "דרום", W: "מערב" }[k] + " " + n;
+      });
+      if (bad) { alert("בכל יד צריכים להיות 13 קלפים. עכשיו:" + bad); return; }
+      var lead = deal.lead, lc = lead.split(":")[1];
+      if (full.W.split(".")["SHDC".indexOf(lc[1])].indexOf(lc[0]) < 0) {   // ההובלה כבר לא אצל מערב: הרביעית מהסדרה הארוכה
+        var w = full.W.split("."), RK = "AKQJT98765432", SU = "SHDC", best = 0;
+        for (var k = 1; k < 4; k++) if (w[k].length > w[best].length) best = k;
+        var cs = w[best].split("").sort(function (a, c) { return RK.indexOf(a) - RK.indexOf(c); });
+        lead = "W:" + (cs[3] || cs[cs.length - 1]) + SU[best];
+      }
+      var d = {}; for (var key in deal) d[key] = deal[key];
+      d.hands = full; d.lead = lead; d.fixed = true;
+      if (current) current.clearTimers();
+      stage.innerHTML = '<button type="button" class="back-edit">&rarr; חזרה לעריכה</button><div class="play-edit"></div>';
+      stage.querySelector(".back-edit").addEventListener("click", function () { openBoardEdit(i, sec, deal, idx); });
+      current = new window.BridgePractice(stage.querySelector(".play-edit"), [d], 0, 1, "לוח לתיקון", pageBaseOf(i));
+      current.root.querySelector('[data-a="edit"]').style.display = "none";
+    });
+    current = ed;
+  }
+  // הפסקה קצרה בין ההסבר למשחק: ארבע הסדרות קופצות, וכפתור להמשך
+  function interlude(stage, title, sub, btn, cont, page) {
+    stage.innerHTML = '<div class="interlude"><div class="il-suits" aria-hidden="true">' +
+      '<span>&#9824;</span><span class="r">&#9829;</span><span class="r">&#9830;</span><span>&#9827;</span></div>' +
+      '<h2>' + title + '</h2><p>' + sub + '</p><button type="button" class="primary">' + btn + '</button></div>'; if (window.setPageNo) window.setPageNo(page);
+    var b = stage.querySelector("button"); b.focus();
+    b.addEventListener("click", cont);
+    current = { clearTimers: function () {} };
+  }
+  // סיום ההסבר: ארבעה קלפים רוקדים, עם ידיים ורגליים
+  function dancer(rank, suit, red, n) {
+    var col = red ? "#c62828" : "#1a2a4a";
+    return '<svg class="dn d' + n + '" viewBox="0 0 90 150" width="90" height="150" aria-hidden="true">' +
+      '<g class="body">' +
+      '<g class="arm al"><line x1="14" y1="66" x2="-8" y2="72" /><g class="fore fl"><line x1="-8" y1="72" x2="-16" y2="50" /></g><circle class="el" cx="-8" cy="72" r="3.4" /></g>' +
+      '<g class="arm ar"><line x1="76" y1="66" x2="98" y2="72" /><g class="fore fr"><line x1="98" y1="72" x2="106" y2="50" /></g><circle class="el" cx="98" cy="72" r="3.4" /></g>' +
+      '<g class="leg ll"><line x1="32" y1="104" x2="28" y2="138" /><line x1="28" y1="138" x2="18" y2="142" /></g>' +
+      '<g class="leg lr"><line x1="58" y1="104" x2="62" y2="138" /><line x1="62" y1="138" x2="72" y2="142" /></g>' +
+      '<rect x="12" y="10" width="66" height="96" rx="9" fill="#fff" stroke="#1a2a4a" stroke-width="3" />' +
+      '<text x="45" y="48" text-anchor="middle" font-size="26" font-weight="700" fill="' + col + '">' + rank + '</text>' +
+      '<text x="45" y="76" text-anchor="middle" font-size="26" fill="' + col + '">' + suit + '</text>' +
+      '<circle cx="36" cy="88" r="2.6" fill="#1a2a4a" /><circle cx="54" cy="88" r="2.6" fill="#1a2a4a" />' +
+      '<path d="M37 95 Q45 102 53 95" fill="none" stroke="#1a2a4a" stroke-width="2" stroke-linecap="round" />' +
+      '</g></svg>';
+  }
+  function finale(stage, title, sub, btn, cont, page) {
+    stage.innerHTML = '<div class="interlude finale"><div class="dancers">' +
+      dancer("A", "&#9824;", false, 1) + dancer("K", "&#9829;", true, 2) + dancer("Q", "&#9830;", true, 3) + dancer("J", "&#9827;", false, 4) +
+      '</div><h2>' + title + '</h2><p>' + sub + '</p><button type="button" class="primary">' + btn + '</button></div>'; if (window.setPageNo) window.setPageNo(page);
+    var b = stage.querySelector("button"); b.focus();
+    b.addEventListener("click", cont);
+    current = { clearTimers: function () {} };
+    var cols = ["#ffd54a", "#e8590c", "#9479e4", "#4fb286", "#e56a8a"], cf = "";   // קונפטי נופל (28.11.2026)
+    for (var q = 0; q < 28; q++) cf += '<i style="left:' + (Math.random() * 100).toFixed(1) + '%;--d:' + (Math.random() * 3).toFixed(2) + 's;--t:' + (3 + Math.random() * 3).toFixed(1) + 's;background:' + cols[q % 5] + '"></i>';
+    stage.querySelector(".finale").insertAdjacentHTML("afterbegin", '<div class="confetti" aria-hidden="true">' + cf + "</div>");
+  }
+  // to: לאן להגיע בתוך הלשונית (קפיצה לעמוד): {slide:n} | {kind:"interlude"} | {frame:n} | {kind:"finale"} | {board:n}
+  function show(i, auto, to) {
+    to = to || {};
+    var L = window.LESSON, sec = L.sections[i], tabIdx = sec.tabOf != null ? sec.tabOf : i, grp = groupOf(sec);
+    lastOf[grp] = tabIdx;
+    Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-group") === grp);
+    });
+    renderSub(grp, tabIdx);
+    document.getElementById("subtitle").innerHTML = GROUP_NAME[grp] + (grp === "practice" ? " " : " · ") + L.sections[tabIdx].label;
+    var stage = document.getElementById("stage");
+    if (current) current.clearTimers();
+    stage.innerHTML = "";
+    if (sec.kind === "slides") {
+      var toGame = function () {
+        // אחרי "הבא" בהסבר האחרון: הפסקה קצרה, ואז המשחק שרץ לבד (החלק החבוי שמשויך ללשונית הזאת)
+        for (var k = 0; k < L.sections.length; k++) if (L.sections[k].tabOf === i) {
+          var kk = k;
+          interlude(stage, "סיימנו את ההסבר", "עכשיו נראה משחק שלם, קלף אחרי קלף.", "בואו נראה", function () { show(kk, true); }, pageBaseOf(i) + sec.slides.length + 1);
+          return;
+        }
+        // סוף שיעור בלי תרגול (sec.last): הפסקה, ואז חזרה לרשימת השיעורים
+        if (sec.last) { interlude(stage, sec.last.title, sec.last.sub, sec.last.btn, function () { location.href = "index.html"; }, pageBaseOf(i) + sec.slides.length + 1); return; }
+        // פרק הסבר של סוג: הפסקה, ואז לוחות התרגול של אותו סוג
+        interlude(stage, "סיימנו את ההסבר", "עכשיו תורך לשחק.", "מתחילים", function () {
+          for (var q = 0; q < L.sections.length; q++) if (L.sections[q].kind === "practice" && L.sections[q].legacy === sec.legacy) { show(q); return; }
+        }, pageBaseOf(i) + sec.slides.length + 1);
+      };
+      current = new window.BridgeSlides(stage, sec.slides, id + "/" + (sec.keyId || sec.id), toGame, pageBaseOf(i), to.slide || 0);
+      if (to.kind === "interlude") toGame();
+    }
+    else if (sec.kind === "replay") {
+      var tabSec = L.sections[sec.tabOf], gBase = pageBaseOf(sec.tabOf) + tabSec.slides.length + 1;
+      var toFinale = function () {
+        var pi = -1;
+        for (var k = 0; k < L.sections.length; k++) if (L.sections[k].kind === "practice") { pi = k; break; }
+        var fin = sec.finale;
+        if (fin && fin.next) for (var m = 0; m < L.sections.length; m++) if (L.sections[m].id === fin.next) pi = m;
+        finale(stage, fin ? fin.title : "סיום ההסבר", fin ? fin.sub : "עכשיו מתרגלים.", fin ? fin.btn : "לתרגול", function () { show(pi); }, gBase + sec.frames.filter(function (f) { return !f.extra; }).length + 1);
+      };
+      var rp = new window.BridgeReplay(stage, sec.deal, sec.frames, function () {
+        // בסוף המשחק המלא: מחכים רגע שיספיקו לקרוא את ההסבר האחרון, ואז קלפים רוקדים וכתוב סיום ההסבר
+        setTimeout(function () { if (current === rp) toFinale(); }, 4000);
+      }, id + "/" + sec.id, gBase);
+      current = rp;
+      if (to.frame != null) rp.goTo(to.frame);
+      else if (to.kind === "finale") toFinale();
+      else if (auto) current.next();   // הסיבוב הראשון רץ לבד, ואחריו כל לחיצה על השולחן משחקת סיבוב
+    }
+    else if (sec.kind === "practice") {
+      if (current) current.clearTimers();
+      stage.innerHTML = "";
+      current = new window.BridgePractice(stage, sec.deals, sec._before, sec._total, sec.title.replace(/^[^:]*:\s*/, ""), pageBaseOf(i), "lesson.html?l=" + id + "&s=" + sec.id);
+      current.onEdit = function (deal, idx) { openBoardEdit(i, sec, deal, idx); };
+      // הלשונית האחרונה של התרגול בשיעור: אחרי הלוח האחרון מופיע "סיום השיעור", ואחריו קלפים רוקדים (28.11.2026)
+      var laterPractice = false; for (var lp = i + 1; lp < L.sections.length; lp++) if (L.sections[lp].kind === "practice" && !L.sections[lp].hidden) laterPractice = true;
+      if (!laterPractice) current.onLessonEnd = function () {
+        finale(stage, "סיימנו את השיעור", "כל הכבוד. אפשר לחזור ללוחות, או לעבור לשיעור הבא.", "חזרה לרשימת השיעורים", function () { location.href = "index.html"; }, pageBaseOf(i) + pagesOf(sec));
+      };
+      if (typeof to.board === "number" && to.board > 0) current.load(to.board);
+    }
+  }
+
+  // קפיצה לעמוד לפי מספר
+  function totalPages() {
+    var L = window.LESSON, n = 0;
+    L.sections.forEach(function (s) { n += pagesOf(s); });
+    return n;
+  }
+  function jump(n) {
+    var L = window.LESSON;
+    for (var i = 0; i < L.sections.length; i++) {
+      var sec = L.sections[i]; if (sec.hidden) continue;
+      var base = pageBaseOf(i), np = pagesOf(sec);
+      if (n <= base || n > base + np) continue;
+      var r = n - base;
+      if (sec.kind === "practice") return show(i, false, { board: r - 1 });
+      var sl = sec.slides.length;
+      if (r <= sl) return show(i, false, { slide: r - 1 });
+      r -= sl;
+      if (r === 1) return show(i, false, { kind: "interlude" });
+      r -= 1;
+      var pi = -1;
+      for (var k = 0; k < L.sections.length; k++) if (L.sections[k].tabOf === i) pi = k;
+      var F = L.sections[pi].frames.length;
+      if (r <= F) return show(pi, false, { frame: r - 1 });
+      return show(pi, false, { kind: "finale" });
+    }
+  }
+  function wireGo() {
+    document.getElementById("goMax").textContent = totalPages();
+    document.getElementById("goPage").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var n = parseInt(document.getElementById("goNum").value, 10);
+      if (n >= 1 && n <= totalPages()) jump(n);
+    });
+  }
+})();
+</script>
+<style>.tbl,.sd-wrap{zoom:var(--tz,1)}#tzctl{position:fixed;left:10px;bottom:10px;z-index:50;display:flex;gap:6px;background:rgba(255,255,255,.92);padding:6px 8px;border-radius:10px;border:1px solid #c9a227;font-size:20px}#tzctl button{font-size:22px;padding:2px 12px;border-radius:8px;border:1px solid var(--btn-bd,#8f72e0);background:var(--btn-bg,#c9b8f7);color:var(--btn-ink,#1a1440);cursor:pointer}</style>
+<div id="tzctl" dir="rtl"><span>גודל השולחן</span><button type="button" data-d="-0.1" aria-label="הקטן">&minus;</button><button type="button" data-d="0.1" aria-label="הגדל">+</button></div>
+<script>(function(){var z=parseFloat(localStorage.getItem("tableZoom"))||1;function ap(){z=Math.max(0.5,Math.min(1.2,z));document.documentElement.style.setProperty("--tz",z);try{localStorage.setItem("tableZoom",z)}catch(e){}}ap();document.getElementById("tzctl").addEventListener("click",function(e){var b=e.target.closest("button");if(!b)return;z=Math.round((z+parseFloat(b.getAttribute("data-d")))*10)/10;ap();});})();</script>
+</body>
+</html>
