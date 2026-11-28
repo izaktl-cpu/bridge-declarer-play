@@ -457,3 +457,5 @@ button.action, .ctrl button.primary, .say > button.primary, .say .suitpick butto
 html:not(.teacher) [data-a="swap"], html:not(.teacher) [data-a="copy"], html:not(.teacher) [data-a="edit"],
 html:not(.teacher) [data-a="editexpl"], html:not(.teacher) [data-a="export"], html:not(.teacher) [data-a="reset"],
 html:not(.teacher) .gopage, html:not(.teacher) #themeBox { display: none !important; }
+
+html:not(.teacher) .t-only { display: none; }   /* כתובת הלוח: למורה בלבד (28.11.2026) */

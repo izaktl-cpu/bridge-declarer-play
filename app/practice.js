@@ -63,7 +63,7 @@
     // לוחות מסומנים wrongSide: ה-K תמיד בצד הלא נכון, והעקיפה נכשלת (החוזה נופל). בלי היפוך אקראי
     if (this.deal.wrongSide && !this.deal.fixed && this.deal.finesse && this.deal.lead.split(":")[1][1] !== this.deal.finesse) this.deal = flipDeal(this.deal);
     this.table = new BT.Table(this.root.querySelector(".tbl"), this.deal, "practice");
-    this.root.querySelector(".bno").innerHTML = (window.LESSON && window.LESSON.title ? window.LESSON.title + " · " : "") + (this.name ? this.name + " · " : "") + "לוח <bdi>" + (i + 1) + "</bdi> (עמוד <bdi>" + (this.before + i + 1) + "</bdi> מתוך <bdi>" + this.total + "</bdi>)" + (function (d) { var s = d.hands.N + d.hands.E + d.hands.S + d.hands.W, h = 0; for (var q = 0; q < s.length; q++) h = (h * 31 + s.charCodeAt(q)) % 46656; return " · קוד לוח <bdi>" + h.toString(36).toUpperCase() + "</bdi>"; })(this.deal) + (this.addr ? " · כתובת <bdi dir=\"ltr\">" + location.origin + "/" + this.addr + "&b=" + (i + 1) + "</bdi>" : "");
+    this.root.querySelector(".bno").innerHTML = (window.LESSON && window.LESSON.title ? window.LESSON.title + " · " : "") + (this.name ? this.name + " · " : "") + "לוח <bdi>" + (i + 1) + "</bdi> (עמוד <bdi>" + (this.before + i + 1) + "</bdi> מתוך <bdi>" + this.total + "</bdi>)" + (function (d) { var s = d.hands.N + d.hands.E + d.hands.S + d.hands.W, h = 0; for (var q = 0; q < s.length; q++) h = (h * 31 + s.charCodeAt(q)) % 46656; return " · קוד לוח <bdi>" + h.toString(36).toUpperCase() + "</bdi>"; })(this.deal) + (this.addr ? '<span class="t-only"> · כתובת <bdi dir="ltr">' + new URL(this.addr + "&b=" + (i + 1), location.href).href + "</bdi></span>" : "");
     if (this.pageBase != null && window.setPageNo) window.setPageNo(this.pageBase + i + 1);
     this.start();
   };
